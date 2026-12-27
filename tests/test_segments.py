@@ -5,6 +5,8 @@
 import datetime
 import importlib
 import json
+import os
+import types
 from .common import pytest, api
 
 @pytest.fixture(scope='module')
@@ -566,3 +568,30 @@ def test_watch_looks_up_the_next_episode_without_a_credits_time(core, segments, 
     w.run()
     assert asked == (['seasons'] if credits != '2' else [])
     assert w.monitor.waits == ticks and w.log.get('shown') == shown  # nothing to show, ever: no ticking
+
+# the one-time move of a stored Auto to Button (service.skip_buttons_once)
+
+def once(core, stored):
+    service = importlib.import_module('a4kStreaming.service')
+
+    class Addon(object):
+        def __init__(self, id):
+            assert id == 'plugin.video.a4kstreaming'
+        def getSetting(self, key):
+            return stored.get(key, '')
+        def setSetting(self, key, value):
+            stored[key] = value
+
+    kodi = types.SimpleNamespace(addon_id='plugin.video.a4kstreaming', xbmcaddon=types.SimpleNamespace(Addon=Addon))
+    service.skip_buttons_once(kodi)
+    return [stored.get('general.skip_%s' % kind) for kind in ('intro', 'recap', 'credits')]
+
+def test_a_stored_auto_moves_to_button_once(core):
+    stored = {'general.skip_intro': '0', 'general.skip_recap': '2', 'general.skip_credits': '0', 'general.auto_skip_moved': 'false'}
+    assert once(core, stored) == ['1', '2', '1']
+    stored['general.skip_intro'] = '0'  # picked again by hand
+    assert once(core, stored) == ['0', '2', '1']
+
+def test_the_service_moves_a_stored_auto_at_its_start():
+    source = open(os.path.join(os.path.dirname(__file__), '..', 'a4kStreaming', 'service.py'), encoding='utf-8').read()
+    assert '\n    skip_buttons_once(core.kodi)\n' in source.split('def start(api):')[1]

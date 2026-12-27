@@ -52,6 +52,17 @@ class Resume(object):
             self.start = 0
         return False
 
+def skip_buttons_once(kodi):
+    # Button replaced Auto as the default of the skip settings, but Kodi keeps the old default it had stored: a stored
+    # Auto moves to Button once, and one picked after that stays
+    addon = kodi.xbmcaddon.Addon(kodi.addon_id)
+    if addon.getSetting('general.auto_skip_moved') == 'true':
+        return
+    for kind in ('intro', 'recap', 'credits'):
+        if addon.getSetting('general.skip_%s' % kind) == '0':
+            addon.setSetting('general.skip_%s' % kind, '1')
+    addon.setSetting('general.auto_skip_moved', 'true')
+
 def start(api):
     core = api.core
     from .imdb import cursor_ttl
@@ -146,6 +157,7 @@ def start(api):
     player.onPlayBackEnded = lambda: ended(natural=True)
     player.onPlayBackStopped = lambda: ended(natural=False)
 
+    skip_buttons_once(core.kodi)
     kodi_mode.finish_leftover()  # Kodi setup mode turned off on another skin: Estuary's menu, once it is back
     kodi_mode.autoopen(monitor)  # Kodi setup mode: the add-on opens once Kodi's Home is up
 

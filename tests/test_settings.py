@@ -123,7 +123,7 @@ def test_categories_kinds_and_ranges_come_from_settings_xml(settings):
     rows = {row['id']: row for _, _, rows in cats for row in rows}
     assert sorted(id for id, row in rows.items() if row['kind'] == 'secret') == ['imdb.at-main', 'premiumize.apikey', 'trakt.clientid']
     assert {id for id, row in rows.items() if row['kind'] == 'hidden'} == {
-        'appearance.order', 'appearance.my_list', 'kodi_mode.prompted', 'subtitles.auto_search'}
+        'appearance.order', 'appearance.my_list', 'general.auto_skip_moved', 'kodi_mode.prompted', 'subtitles.auto_search'}
     assert rows['appearance.order_pick']['kind'] == 'order' and rows['provider.install']['kind'] == 'action'
     assert rows['provider.install']['action'] == 'RunPlugin(plugin://plugin.video.a4kstreaming/?action=provider&type=install)'
     assert (rows['general.remembered_searches']['min'], rows['general.remembered_searches']['step'],
@@ -363,6 +363,16 @@ def test_reset_of_advanced_keeps_the_kodi_setup_question_asked(window, values, s
     monkeypatch.setattr(sheets, 'select', lambda heading, labels, **k: 0)
     win.onClick(200)
     assert values['general.page_size'] == '29' and values['kodi_mode.prompted'] == 'true'
+
+def test_reset_of_playback_does_not_move_a_later_auto_again(window, values, sheets, monkeypatch):
+    values.update({'general.auto_skip_moved': 'true', 'general.skip_intro': '2'})
+    win = window()
+    cat, _ = win.find('general.skip_intro')
+    win.show(cat, len(win.panes[cat]) - 1)  # Reset this section
+    win.setFocusId(200)
+    monkeypatch.setattr(sheets, 'select', lambda heading, labels, **k: 0)
+    win.onClick(200)
+    assert values['general.skip_intro'] == '1' and values['general.auto_skip_moved'] == 'true'
 
 # 5. the Home order editor
 

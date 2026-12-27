@@ -17,6 +17,7 @@
         <setting id="general.skip_intro"             label="33150" type="enum"   default="1" lvalues='33153|33154|33155'/>
         <setting id="general.skip_recap"             label="33151" type="enum"   default="1" lvalues='33153|33154|33155'/>
         <setting id="general.skip_credits"           label="33152" type="enum"   default="1" lvalues='33153|33154|33155'/>
+        <setting id="general.auto_skip_moved"        type="bool"   default="false" visible="false"/>
         <setting type="lsep" label="33022"/>
         <setting id="general.back_stops"             label="33162" type="bool"   default="true"/>
     </category>

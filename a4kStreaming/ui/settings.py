@@ -467,7 +467,7 @@ class Window(kodi.xbmcgui.WindowXMLDialog):
         if not confirm('Reset %s to defaults?' % label, 'Reset'):
             return
         for row in rows:
-            if row['default'] is not None and row['id'] != 'kodi_mode.prompted':  # the one-time question stays asked
+            if row['default'] is not None and row['id'] not in ('kodi_mode.prompted', 'general.auto_skip_moved'):  # done once, stays done
                 self.set(row['id'], row['default'])
         self.show(self.cat, self.pane.getSelectedPosition())
 
