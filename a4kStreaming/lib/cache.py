@@ -10,6 +10,7 @@ __provider_filepath = os.path.join(kodi.addon_profile, 'provider.json')
 __last_results_filepath = os.path.join(kodi.addon_profile, 'last_search.json')
 __last_title_filepath = os.path.join(kodi.addon_profile, 'last_title.json')
 __last_selected_result_filepath = os.path.join(kodi.addon_profile, 'last_selected_result.json')
+__last_episode_source_filepath = os.path.join(kodi.addon_profile, 'last_episode_source.json')
 __general_filepath = os.path.join(kodi.addon_profile, 'general.json')
 
 def __get_cache(filepath):
@@ -46,6 +47,11 @@ def save_last_selected_result(data):
     return __save_cache(__last_selected_result_filepath, data)
 def get_last_selected_result():
     return __get_cache(__last_selected_result_filepath)
+
+def save_last_episode_source(data):
+    return __save_cache(__last_episode_source_filepath, data)
+def get_last_episode_source():
+    return __get_cache(__last_episode_source_filepath)
 
 def save_general(data):
     return __save_cache(__general_filepath, data)

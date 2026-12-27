@@ -110,6 +110,31 @@ def result_sort_key(result):
         result['release_title'],
     )
 
+def source_record(series, result):
+    # what the next episode is matched on; the HDR format without its bit depth, which many names leave out
+    return {
+        'series': series, 'group': result['group'], 'quality': result['quality'], 'rip': result['rip'],
+        'remux': result['remux'], 'hdr': result['hdr'].split(' ')[0],
+    }
+
+def closest_key(results, keys, last):
+    # the source closest to the previous episode's: the same release first, then by quality, rip, remux and HDR; a
+    # tie goes to the earlier key
+    qualities = ['4K', '1080P', '720P', 'SD', 'CAM']
+
+    def distance(key):
+        source = source_record(last['series'], results[key])
+        differs = dict((name, source[name] != last[name]) for name in source)
+        return (
+            results[key].get('title_mismatch', False),
+            not last['group'] or any(differs[name] for name in ('group', 'quality', 'rip', 'remux')),
+            abs(qualities.index(source['quality']) - qualities.index(last['quality'])),
+            differs['rip'],
+            differs['remux'],
+            differs['hdr'],
+        )
+    return min(keys, key=distance)
+
 def filter_keys(core, results, keys, mediatype, strict=False):
     # the quality, movie size and Dolby Vision limits; a limit that leaves nothing is lifted with a notice, unless strict
     def narrow(keys, keep, notice):
@@ -443,12 +468,20 @@ def play(core, params):
     results_keys = sorted(results.keys(), key=lambda key: result_sort_key(results[key]))
     results_keys = filter_keys(core, results, results_keys, mediatype)
 
+    # the next episode starts without the sheet, from the source closest to the one the previous episode played
+    series = provider_params.title.tvshowid
+    last_source = core.cache.get_last_episode_source()
+    follow = bool(params.next and series and last_source.get('series', None) == series and results_keys and not params.force_sourceselect)
+    if follow:
+        closest = closest_key(results, results_keys, last_source)
+        results_keys = [closest] + [key for key in results_keys if key != closest]
+
     result_style = '[LIGHT]%s[/LIGHT]'
-    autoplay = core.kodi.get_bool_setting('general.autoplay') and not params.force_sourceselect and bool(results_keys)
+    autoplay = follow or core.kodi.get_bool_setting('general.autoplay') and not params.force_sourceselect and bool(results_keys)
 
     last_selected_result = core.cache.get_last_selected_result()
     result_keys_hash = core.utils.hash_data(''.join(results_keys))
-    selection = last_selected_result.get(result_keys_hash, 0)
+    selection = 0 if follow else last_selected_result.get(result_keys_hash, 0)
 
     video_ext = list(map(lambda v: '.%s' % v.upper(), core.utils.video_containers()))
     size = 1048576 * 100
@@ -462,6 +495,7 @@ def play(core, params):
     def again():
         general.last_action_time = None
         core.cache.save_general(general)
+        params.next = None  # asked for from the sheet: the user is choosing by hand now
         return play(core, params)
 
     # nothing cached: straight to the uncached sources, as the TV skin's picker
@@ -601,6 +635,9 @@ def play(core, params):
         if link:
             break
         selection %= len(results_keys)  # past the last source: the sheet opens on the first
+
+    if mediatype == 'episode':
+        core.cache.save_last_episode_source(source_record(series, result))
 
     item = core.kodi.xbmcgui.ListItem(path=link, offscreen=True)
     item.setProperty('IsPlayable', 'true')

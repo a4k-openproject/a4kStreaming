@@ -912,3 +912,167 @@ def test_play_an_uncached_pick_plays_through_the_normal_path_once_ready(core, mo
     assert h.run() == 'http://d'
     assert [heading for heading, _ in h.dialogs] == ['Choose source', 'Uncached sources']
     assert h.resolved == ['D']
+
+# the next episode: the source closest to the previous episode's
+
+@pytest.mark.parametrize('release_title, group', [
+    ('Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-Grp', 'GRP'),
+    ('Show.Name.S01.1080p.WEB-DL.DDP5.1.H.264-GRP', 'GRP'),  # the season pack of the same group
+    ('Show.Name.S01E02.1080p.WEB.H264-GRP.mkv', 'GRP'),
+    ('Show.Name.S01E02.1080p.WEB.H264-GRP[site.example]', 'GRP'),
+    ('Show.Name.S01E02.1080p.WEB.H264-GRP [site.example].mp4', 'GRP'),
+    ('Show.Name.S01E02.1080p.WEB.H264-GRP.mkv[site]', 'GRP'),
+    ('Show.Name.S01E02.1080p.WEB.H264-DLX', 'DLX'),  # only starts like WEB-DL
+    ('Show.Name.S01E02.1080p.WEB-DL', ''),
+    ('Show.Name.S01E02.1080p.WEB-DL.mkv', ''),
+    ('Show.Name.S01E02.1080p.Blu-Ray', ''),
+    ('Show.Name.S01E02.1080p.BluRay.DTS-HD', ''),
+    ('Show.Name.S01E02.1080p.BluRay.DTS-HD-MA', ''),
+    ('Show.Name.S01E02.1080p.BluRay.DTS-X', ''),
+    ('Show.Name.S01E02.1080p.BD-Remux', ''),
+    ('Show.Name.S01E02.1080p.WEB-Rip', ''),
+    ('Show.Name.1080p.S01-S03', ''),
+    ('Show Name-02 [1080p]', ''),
+    ('Show Name S01E02 1080p WEB x264', ''),
+    ('Show-Name.S01E02.1080p.WEB.x264', ''),
+    ('', ''),
+])
+def test_release_group(core, release_title, group):
+    assert core.utils.release_group(release_title) == group
+
+def __episode_harness(core, monkeypatch, names, last=None, files=None, choices=(), title=None, params=None, mismatch=(), **kwargs):
+    # the play harness on an episode: names are release names, keyed and resolved by their index
+    if files is None:
+        files = dict((str(i), [__video(str(i))]) for i in range(len(names)))
+    h = __PlayHarness(core, monkeypatch, files, choices, **kwargs)
+    title = title or {'mediatype': 'episode', 'imdbnumber': 'tt0000012', 'title': 'Pilot', 'tvshowtitle': 'Show Name', 'tvshowid': 'tt0000010',
+                      'season': 1, 'episode': 2, 'seasons': [1], 'year': 2020, 'duration': 100}
+    rows = {}
+    for i, name in enumerate(names):
+        rows['PM%s' % i] = row = {'release_title': name, 'size': 10.0 - i, 'ref': core.utils.DictAsObject(title), 'debrid': 'PM', 'package': 'single',
+                                  core.utils.result_link_key: str(i), 'title_mismatch': i in mismatch}
+        core.utils.cleanup_result(row)
+
+    def provider(core, params):
+        h.searches.append(core.utils.DictAsObject(dict(params)))
+        return core.utils.DictAsObject({'results': dict((key[2:], row) for key, row in rows.items()), 'cached': rows, 'from_cache': not params.refresh})
+    monkeypatch.setattr(core, 'provider', provider)
+    h.params = core.utils.DictAsObject(dict({'type': core.base64.b64encode(core.json.dumps(title).encode()).decode('ascii')},
+                                            **({'next': '1'} if params is None else params)))
+    if isinstance(last, str):
+        row = {'release_title': last, 'size': 1.0, 'ref': core.utils.DictAsObject(title)}
+        core.utils.cleanup_result(row)
+        last = importlib.import_module('a4kStreaming.playback').source_record('tt0000010', row)
+    h.saved = []
+    monkeypatch.setattr(core.cache, 'get_last_episode_source', lambda: core.utils.DictAsObject(last or {}))
+    monkeypatch.setattr(core.cache, 'save_last_episode_source', h.saved.append)
+    monkeypatch.setattr(importlib.import_module('a4kStreaming.ui.skip'), 'hand_off', lambda *args: None)
+    return h
+
+__WEB = 'Show.Name.S01E01.1080p.WEB-DL.H264-GRP'
+
+@pytest.mark.parametrize('last, names, picked', [
+    # the same release, also as a season pack, past better quality and an equal source of another group
+    (__WEB, ['Show.Name.S01E02.2160p.WEB-DL.H264-GRP', 'Show.Name.S01E02.1080p.WEB-DL.H264-ABC', 'Show.Name.S01.1080p.WEB-DL.H264-GRP'], '2'),
+    # the same group in another rip is not the same release: the first of the same quality and rip
+    (__WEB, ['Show.Name.S01E02.1080p.BluRay.H264-GRP', 'Show.Name.S01E02.1080p.WEB-DL.H264-ABC', 'Show.Name.S01E02.1080p.WEB-DL.H264-DEF'], '1'),
+    # quality before rip, one step before two
+    (__WEB, ['Show.Name.S01E02.2160p.WEB-DL.H264-ABC', 'Show.Name.S01E02.1080p.HDTV.H264-ABC'], '1'),
+    ('Show.Name.S01E01.720p.WEB-DL.H264-GRP', ['Show.Name.S01E02.2160p.WEB-DL.H264-ABC', 'Show.Name.S01E02.1080p.HDTV.H264-ABC'], '1'),
+    # rip before remux
+    ('Show.Name.S01E01.1080p.BluRay.REMUX.H264-GRP', ['Show.Name.S01E02.1080p.WEB-DL.REMUX.H264-ABC', 'Show.Name.S01E02.1080p.BluRay.H264-ABC'], '1'),
+    # remux before hdr
+    ('Show.Name.S01E01.2160p.BluRay.REMUX.HDR.H265-GRP',
+     ['Show.Name.S01E02.2160p.BluRay.HDR.H265-ABC', 'Show.Name.S01E02.2160p.BluRay.REMUX.H265-ABC'], '1'),
+    # hdr, whatever the bit depth says
+    ('Show.Name.S01E01.2160p.WEB-DL.HDR.H265-GRP',
+     ['Show.Name.S01E02.2160p.WEB-DL.HDR10.H265-ABC', 'Show.Name.S01E02.2160p.WEB-DL.HDR.10bit.H265-ABC'], '1'),
+    # no group on either side is not the same release
+    ('Show.Name.S01E01.1080p.WEB-DL', ['Show.Name.S01E02.1080p.WEB-DL.H264-ABC', 'Show.Name.S01E02.1080p.WEB-DL'], '0'),
+])
+def test_next_episode_plays_the_closest_source(core, monkeypatch, last, names, picked):
+    h = __episode_harness(core, monkeypatch, names, last)
+    assert h.run() == 'http://%s' % picked
+    assert h.resolved == [picked] and h.dialogs == []
+
+def test_next_episode_leaves_a_title_mismatch_for_last(core, monkeypatch):
+    names = ['Show.S01E02.1080p.WEB-DL.H264-GRP', 'Show.Name.S01E02.720p.HDTV.H264-ABC']
+    h = __episode_harness(core, monkeypatch, names, __WEB, mismatch=[0])
+    assert h.run() == 'http://1' and h.dialogs == []
+    h = __episode_harness(core, monkeypatch, names[:1], __WEB, mismatch=[0])
+    assert h.run() == 'http://0' and h.dialogs == []
+
+def test_next_episode_keeps_the_quality_limit(core, monkeypatch):
+    names = ['Show.Name.S01E02.2160p.WEB-DL.H264-GRP', 'Show.Name.S01E02.1080p.WEB-DL.H264-ABC']
+    h = __episode_harness(core, monkeypatch, names, 'Show.Name.S01E01.2160p.WEB-DL.H264-GRP')
+    monkeypatch.setattr(core.kodi, 'get_int_setting', lambda key: {'general.max_quality': 2}.get(key, 200))
+    assert h.run() == 'http://1' and h.resolved == ['1']
+
+__THREE = ['Show.Name.S01E02.2160p.WEB-DL.H264-ABC', 'Show.Name.S01E02.1080p.WEB-DL.H264-GRP', 'Show.Name.S01E02.720p.WEB-DL.H264-ABC']
+
+def test_next_episode_falls_through_a_failed_resolve(core, monkeypatch):
+    h = __episode_harness(core, monkeypatch, __THREE, __WEB, files={'2': [__video('2')]})
+    assert h.run() == 'http://2'
+    assert h.resolved == ['1', '0', '2'] and h.dialogs == []
+    assert [record['quality'] for record in h.saved] == ['720P']  # the one that plays, not the ones that failed
+
+def test_next_episode_opens_the_sheet_once_nothing_resolves(core, monkeypatch):
+    # then Search again: the user picks by hand now, so the new results open the sheet too
+    h = __episode_harness(core, monkeypatch, __THREE, __WEB, files={}, choices=[4, -1])
+    assert h.run() is None
+    assert h.resolved == ['1', '0', '2'] and h.saved == []
+    assert h.dialogs == [('Choose source', 0), ('Choose source', 0)]
+    assert len(h.searches) == 2
+
+def test_next_episode_ignores_the_remembered_row(core, monkeypatch):
+    h = __episode_harness(core, monkeypatch, __THREE, __WEB)
+    class Remembered(dict):
+        def get(self, key, default=None): return 2
+    monkeypatch.setattr(core.cache, 'get_last_selected_result', Remembered)
+    assert h.run() == 'http://1'
+
+@pytest.mark.parametrize('last, params', [
+    (None, None),
+    ({'series': 'tt0000099', 'group': 'GRP', 'quality': '1080P', 'rip': 'WEB-DL', 'remux': False, 'hdr': ''}, None),
+    (__WEB, {}),
+    (__WEB, {'next': '1', 'force_sourceselect': 'true'}),
+])
+def test_play_without_a_source_to_follow_is_unchanged(core, monkeypatch, last, params):
+    h = __episode_harness(core, monkeypatch, __THREE, last, params=params, choices=[0])
+    assert h.run() == 'http://0'
+    assert h.dialogs == [('Choose source', 0)] and '4K' in h.items[0][0]
+
+def test_next_episode_without_a_series_id_is_unchanged(core, monkeypatch):
+    title = {'mediatype': 'episode', 'imdbnumber': 'tt0000012', 'title': 'Pilot', 'tvshowtitle': 'Show Name', 'season': 1, 'episode': 2}
+    h = __episode_harness(core, monkeypatch, __THREE, title=title, choices=[0])
+    assert h.run() == 'http://0' and len(h.dialogs) == 1
+
+def test_next_episode_with_nothing_cached_shows_the_uncached_rows(core, monkeypatch):
+    h = __episode_harness(core, monkeypatch, [], __WEB, choices=[-1])
+    row = {'release_title': __WEB, 'size': 1.0, 'ref': core.utils.DictAsObject({}), core.utils.result_link_key: 'd'}
+    core.utils.cleanup_result(row)
+    monkeypatch.setattr(core, 'provider', lambda core, params: core.utils.DictAsObject({'results': {'d': row}, 'cached': {}}))
+    assert h.run() is None
+    assert [heading for heading, _ in h.dialogs] == ['Uncached sources']
+
+def test_play_remembers_the_episode_source(core, monkeypatch):
+    record = {'series': 'tt0000010', 'group': 'GRP', 'quality': '1080P', 'rip': 'BLURAY', 'remux': True, 'hdr': 'HDR10'}
+    names = ['Show.Name.S01E02.1080p.BluRay.REMUX.HDR10.10bit.H265-GRP']
+    h = __episode_harness(core, monkeypatch, names, params={}, choices=[0])  # picked by hand
+    assert h.run() and h.saved == [record]
+    h = __episode_harness(core, monkeypatch, names, params={}, autoplay=True)
+    assert h.run() and h.saved == [record]
+
+def test_play_remembers_no_source_for_a_film_or_a_cache_run(core, monkeypatch):
+    film = {'mediatype': 'movie', 'imdbnumber': 'tt0000001', 'title': 'The Movie', 'duration': 100}
+    h = __episode_harness(core, monkeypatch, ['The.Movie.2020.1080p.WEB-DL.H264-GRP'], title=film, params={}, choices=[0])
+    assert h.run() and h.saved == []
+    h = __episode_harness(core, monkeypatch, __THREE, params={'cache_sources': True})
+    assert h.run() and h.saved == []
+
+def test_last_episode_source_round_trip(core, monkeypatch, tmp_path):
+    cache = importlib.import_module('a4kStreaming.lib.cache')
+    monkeypatch.setattr(cache, '__last_episode_source_filepath', str(tmp_path / 'last_episode_source.json'))
+    assert cache.get_last_episode_source() == {}
+    cache.save_last_episode_source({'series': 'tt0000010', 'remux': False})
+    assert cache.get_last_episode_source() == {'series': 'tt0000010', 'remux': False}

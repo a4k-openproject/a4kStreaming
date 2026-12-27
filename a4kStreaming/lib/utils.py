@@ -207,8 +207,17 @@ def rank_guards(release_title, ref):
     episode_words = set(title_words(ref.get('title', None))) if episode else set()
     return bool(expected) and not expected <= words, bool(episode_words) and episode_words <= words
 
+# the "-GROUP" ending, before any [site tag] or file extension; the tail of WEB-DL, DTS-HD, Blu-Ray or S01-S03 is not one
+__release_group = re.compile(r'-(?!(?:DL|RIP|RAY|REMUX|HD|MA|X|[SE]?\d+)\b)(\w+)(?:\s*\[[^\]]*\]|\.(?:%s))*\s*$' % '|'.join(video_containers()), re.I)
+
+def release_group(release_title):
+    match = __release_group.search(release_title)
+    return match.group(1).upper() if match else ''
+
 def cleanup_result(result, no_meta=False):
+    result['group'] = release_group(result['release_title'])  # read here: the cleanup below drops the hyphens
     title = clean_release_title(result['release_title']).upper()
+    result['remux'] = 'REMUX' in title
 
     containers = list(map(lambda v: re.escape(' %s ' % v), video_containers()))
     videocodec = ''
