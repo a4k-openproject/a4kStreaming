@@ -235,7 +235,7 @@ def test_ready_shows_every_row_grouped(window, kodi, settings):
     assert all(row['help'] for row in win.rows if row['kind'] != 'header' and 'enabled' not in row['id'])
     kodi.settings['subtitles.backgroundtype'] = 2
     win.rebuild()
-    assert len([r for r in pane(win) if r[0] != 'header']) == 43
+    assert len([r for r in pane(win) if r[0] != 'header']) == 42
     assert win.pane.items[1].label2 == '3.26.0' and win.pane.items[1].getProperty('a4k.tone') == 'value'
     win.pane.selectItem(1)
     win.onClick(200)  # ready: nothing to do

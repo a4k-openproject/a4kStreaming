@@ -1,3 +1,5 @@
+* [v1.75.1](https://github.com/newt-sc/a4kStreaming/releases/tag/plugin.video.a4kstreaming%2Fplugin.video.a4kstreaming-1.75.1):
+  * Subtitles settings: the Podnadpisi switch is gone, as the site is offline
 * [v1.75.0](https://github.com/newt-sc/a4kStreaming/releases/tag/plugin.video.a4kstreaming%2Fplugin.video.a4kstreaming-1.75.0):
   * Skip intro, Skip recap and the credits now show a button by default; settings on Auto move to Button once, and Auto can be picked again
   * Next episode shows near the end even when the credits time is not known, and goes away after a minute; Skip intro and Skip recap go away after 15 seconds
