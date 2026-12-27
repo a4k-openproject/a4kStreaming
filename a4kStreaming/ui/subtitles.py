@@ -63,7 +63,6 @@ ROWS = (
     ('a4ksubtitles:opensubtitles_quick.enabled', 'bool', 'OpenSubtitles quick', 'Its quick search, tried first.'),
     ('a4ksubtitles:addic7ed.enabled', 'bool', 'Addic7ed', ''),
     ('a4ksubtitles:bsplayer.enabled', 'bool', 'BSPlayer', ''),
-    ('a4ksubtitles:podnadpisi.enabled', 'bool', 'Podnadpisi', ''),
     ('a4ksubtitles:subdl.enabled', 'bool', 'SubDL', 'Needs its API key, below.'),
     ('a4ksubtitles:subsource.enabled', 'bool', 'SubSource', 'Needs its API key, below.'),
     'Accounts',

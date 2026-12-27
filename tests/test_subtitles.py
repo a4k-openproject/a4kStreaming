@@ -231,7 +231,7 @@ def test_ready_shows_every_row_grouped(window, kodi, settings):
     assert [label for kind, label in rows if kind == 'header'] == [
         'a4kSubtitles', 'Language', 'Auto download', 'AI translation', 'Providers', 'Accounts', 'Search', 'Appearance',
         'More']
-    assert len([r for r in win.rows if r['kind'] != 'header']) == 41  # the two box rows show with a box
+    assert len([r for r in win.rows if r['kind'] != 'header']) == 40  # the two box rows show with a box
     assert all(row['help'] for row in win.rows if row['kind'] != 'header' and 'enabled' not in row['id'])
     kodi.settings['subtitles.backgroundtype'] = 2
     win.rebuild()
