@@ -1,3 +1,8 @@
+* [v1.75.0](https://github.com/newt-sc/a4kStreaming/releases/tag/plugin.video.a4kstreaming%2Fplugin.video.a4kstreaming-1.75.0):
+  * Skip intro, Skip recap and the credits now show a button by default; settings on Auto move to Button once, and Auto can be picked again
+  * Next episode shows near the end even when the credits time is not known, and goes away after a minute; Skip intro and Skip recap go away after 15 seconds
+  * Next episode starts at once from the source closest to the previous episode's: the same release first, then the closest quality
+  * A wrong credits time near the start of an episode no longer jumps to the next one
 * [v1.74.1](https://github.com/newt-sc/a4kStreaming/releases/tag/plugin.video.a4kstreaming%2Fplugin.video.a4kstreaming-1.74.1):
   * Long-press on a card or an episode opens the add-on's own menu, on Home, Browse, Search and the series page
   * Info on a card opens its details
