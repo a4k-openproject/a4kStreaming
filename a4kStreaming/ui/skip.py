@@ -37,7 +37,7 @@ def modes():
     out = {}
     for kind in ('intro', 'recap', 'credits'):
         value = kodi.get_setting('general.skip_%s' % kind)
-        out[kind] = MODES[int(value)] if value in ('0', '1', '2') else 'auto'
+        out[kind] = MODES[int(value)] if value in ('0', '1', '2') else 'button'
     return out
 
 def hand_off(title, progress=None):
@@ -117,7 +117,7 @@ class Watch(object):
         if set(mode.values()) == {'off'} or not self.__playing():
             return
         found = segments.lookup(self.core.db, self.handoff['tvshowid'], self.handoff['season'], self.handoff['episode'])
-        if found['credits'] and mode['credits'] != 'off':
+        if mode['credits'] != 'off':  # Next shows without a credits time too
             self.next_id = self.find_next()
         self.model = segments.Skip(found, mode, bool(self.next_id))
         if not self.model.segments and not self.next_id:

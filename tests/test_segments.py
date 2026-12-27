@@ -219,8 +219,30 @@ def test_the_segment_ends_one_second_before_its_end(segments):
     m = model(segments, intro='button', recap='button')
     assert m.tick(82.9, DUR, True, 0).button is None
     assert m.tick(83, DUR, True, 0).button == 'intro'
+    m = model(segments, intro='button', recap='button')
     assert m.tick(112.9, DUR, True, 0).button == 'intro'
     assert m.tick(113, DUR, True, 0).button is None
+
+def test_the_segment_button_goes_after_fifteen_seconds_of_position(segments):
+    m = model(segments, intro='button')
+    assert m.tick(84, DUR, True, 0).button == 'intro'
+    assert m.tick(98.9, DUR, False, 500).button == 'intro'  # position, not the clock: a pause holds it
+    t = m.tick(99, DUR, True, 501)
+    assert (t.button, t.button_seek) == (None, None)
+    # a seek back inside starts again, from where it landed
+    assert m.tick(95, DUR, True, 502).button == 'intro'
+    assert m.tick(109.9, DUR, True, 503).button == 'intro'
+    assert m.tick(110.5, DUR, True, 504).button is None
+    assert m.tick(110.2, DUR, True, 504).button is None  # jitter is not a seek
+    # and so does a new entry
+    m.tick(200, DUR, True, 505)
+    assert m.tick(111, DUR, True, 506).button == 'intro'
+
+def test_an_intro_right_after_the_recap_has_its_own_fifteen_seconds(segments):
+    m = segments.Skip({'recap': {'start': 0, 'end': 40}, 'intro': {'start': 39, 'end': 90}}, {}, False)
+    assert m.tick(20, DUR, True, 0).button == 'recap'
+    assert m.tick(38.5, DUR, True, 1).button is None
+    assert m.tick(39, DUR, True, 2).button == 'intro'
 
 def test_length_within_twenty_seconds_auto_skips_outside_shows_the_button(segments):
     assert model(segments, length=1450.0).tick(90, DUR, True, 0).seek_to == 114.0
@@ -241,10 +263,79 @@ def test_intro_from_the_start_auto_skips_whatever_the_length(segments):
     t = at30.tick(31, 1428.3, True, 0)
     assert (t.seek_to, t.button) == (None, 'intro')
 
-def test_absent_modes_default_to_auto_and_missing_credits_give_nothing(segments):
-    m = segments.Skip({'intro': {'start': 83, 'end': 114, 'confident': True}, 'recap': None, 'credits': None, 'length': None}, {}, True)
-    assert m.tick(90, DUR, True, 0).seek_to == 114
-    assert m.tick(1400, DUR, True, 0).button is None
+def test_absent_modes_default_to_button(segments):
+    m = segments.Skip({'intro': {'start': 83, 'end': 114, 'confident': True}, 'credits': {'start': 1380, 'confident': True}}, {}, True)
+    t = m.tick(90, DUR, True, 0)
+    assert (t.seek_to, t.button) == (None, 'intro')
+    t = m.tick(1400, DUR, True, 0)
+    assert (t.button, t.countdown) == ('next', None)
+
+# Skip: which credits are believed, and the guess without them
+
+def credits_model(segments, start, length=None, intro=None, mode='auto', has_next=True):
+    found = {'intro': intro, 'recap': None, 'credits': start and {'start': start, 'confident': True}, 'length': length}
+    return segments.Skip(found, {'intro': 'off', 'credits': mode}, has_next)
+
+@pytest.mark.parametrize('start, length, intro_end, kept', [
+    (42.5, 1420.0, None, False), (709.0, 1420.0, None, False), (710.0, 1420.0, None, True),  # the first half
+    (59.0, None, None, False), (60.0, None, None, True),  # no length: the first minute
+    (800.0, 1420.0, 801.0, False), (800.0, 1420.0, 800.0, True),  # before the intro's end
+])
+def test_early_credits_are_not_believed(segments, start, length, intro_end, kept):
+    # the duration is unknown, so only the answer itself decides (a cached one too)
+    m = credits_model(segments, start, length, intro_end and {'start': 10.0, 'end': intro_end})
+    t = m.tick(start + 1, -1, True, 0)
+    assert (t.button, m.countdown_active()) == (('next', True) if kept else (None, False))
+
+def test_credits_in_the_first_half_of_the_playing_duration_are_not_believed(segments):
+    m = credits_model(segments, 300.0)
+    assert m.tick(301, 601, True, 0).button is None
+    assert m.tick(556, 601, True, 1).button == 'next' and not m.countdown_active()  # the guess serves instead
+    assert credits_model(segments, 300.0).tick(301, 600, True, 0).countdown == 10
+    # believed until the duration was known: the countdown does not live on in the guess
+    m = credits_model(segments, 300.0)
+    m.tick(1400, -1, True, 0)
+    assert m.countdown_active()
+    m.tick(1401, DUR, True, 1)
+    assert not m.next_on_natural_end()
+
+def test_a_later_anime_result_serves_when_the_first_credits_are_too_early(segments):
+    early, late = ('ed', 2.5, 90, 1420), ('mixed-ed', 1300, 1390, 1420)
+    assert segments.anime(aniskip(early, late))['credits'] == {'start': 1300, 'confident': True}
+    # the intro may come after them in the answer
+    assert segments.anime(aniskip(('ed', 720, 750, 1420), late, ('op', 700, 790, 1420)))['credits'] == {'start': 1300, 'confident': True}
+    assert segments.anime(aniskip(early, ('op', 100, 190, 1420)))['credits'] is None
+    assert segments.anime(aniskip(early)) is None  # nothing left: the TV databases are asked
+
+def test_without_credits_next_shows_near_the_end_and_never_fires(segments):
+    m = credits_model(segments, None)
+    assert m.tick(DUR - 45.5, DUR, True, 0).button is None
+    for now in (0, 11, 30):
+        t = m.tick(DUR - 45 + now, DUR, True, now)
+        assert (t.button, t.countdown, t.fire_next) == ('next', None, False)
+    assert not m.next_on_natural_end()
+
+def test_the_guess_needs_a_next_episode_the_mode_and_a_known_duration(segments):
+    assert credits_model(segments, None, has_next=False).tick(DUR - 10, DUR, True, 0).button is None
+    assert credits_model(segments, None, mode='off').tick(DUR - 10, DUR, True, 0).button is None
+    for duration in (-1, 0, 45):
+        assert credits_model(segments, None).tick(44, duration, True, 0).button is None
+
+def test_the_next_button_goes_after_a_minute_of_position(segments):
+    m = credits_model(segments, 1200.0, mode='button')
+    assert m.tick(1205, DUR, True, 0).button == 'next'
+    assert m.tick(1264.9, DUR, False, 900).button == 'next'  # position, not the clock: a pause holds it
+    assert m.tick(1265, DUR, True, 901).button is None
+    m.tick(1100, DUR, True, 902)
+    assert m.tick(1300, DUR, True, 903).button == 'next'  # entered again
+
+def test_a_seek_ahead_in_the_credits_leaves_the_auto_countdown_running(segments):
+    m = credits_model(segments, 1200.0)
+    m.tick(1200, DUR, True, 0)
+    t = m.tick(1270, DUR, True, 4)
+    assert (t.button, t.countdown) == ('next', 6)
+    assert m.tick(1276, DUR, True, 10).fire_next
+    assert m.tick(1277, DUR, True, 11).button is None
 
 # Skip: the next episode countdown
 
@@ -441,7 +532,37 @@ def test_hand_off_and_take(core, skip):
     assert skip.take() == {}
     assert skip.start(core, None, None, {}) is None
 
-def test_modes_follow_the_settings_and_default_to_auto(core, skip, monkeypatch):
-    values = {'general.skip_intro': '1', 'general.skip_recap': '2'}
+def test_modes_follow_the_settings_and_default_to_button(core, skip, monkeypatch):
+    values = {'general.skip_intro': '0', 'general.skip_recap': '2'}
     monkeypatch.setattr(core.kodi.addon, 'getSetting', lambda key: values.get(key, ''))
-    assert skip.modes() == {'intro': 'button', 'recap': 'off', 'credits': 'auto'}
+    assert skip.modes() == {'intro': 'auto', 'recap': 'off', 'credits': 'button'}
+
+def test_the_settings_file_defaults_to_button(core, skip):
+    rows = [row for _, _, rows in importlib.import_module('a4kStreaming.ui.settings').categories() for row in rows]
+    defaults = {row['id']: row['default'] for row in rows if (row['id'] or '').startswith('general.skip_')}
+    assert len(defaults) == 3 and {skip.MODES[int(value)] for value in defaults.values()} == {'button'}
+
+class Monitor(object):
+    # ends the Watch after its first tick
+    def __init__(self): self.waits = 0
+    def abortRequested(self): return self.waits > 0
+
+    def waitForAbort(self, _):
+        self.waits += 1
+        return True
+
+@pytest.mark.parametrize('credits, episodes, ticks, shown', [
+    ('1', True, 1, 'Next episode'), ('1', False, 0, None), ('2', True, 0, None)])
+def test_watch_looks_up_the_next_episode_without_a_credits_time(core, segments, skip, watch, monkeypatch, credits, episodes, ticks, shown):
+    monkeypatch.setattr(core.kodi.addon, 'getSetting', lambda key: credits if key == 'general.skip_credits' else '1')
+    monkeypatch.setattr(segments, 'lookup', lambda *args: dict(segments.EMPTY))
+    asked = []
+    monkeypatch.setattr(core, 'query', lambda core, params: asked.append(params.type) or ([episode('tt2', 1, 2)] if episodes else []))
+    w = watch()
+    w.monitor, w.model, w.next_id = Monitor(), None, None
+    w.player.pos, w.player.isPlayingVideo = DUR - 20, lambda: True
+    w.player.getVideoInfoTag = lambda: core.utils.DictAsObject({'getIMDBNumber': lambda: 'tt1'})
+    monkeypatch.setattr(skip.Button, 'close', lambda self: None)
+    w.run()
+    assert asked == (['seasons'] if credits != '2' else [])
+    assert w.monitor.waits == ticks and w.log.get('shown') == shown  # nothing to show, ever: no ticking

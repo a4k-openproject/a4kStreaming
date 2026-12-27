@@ -172,7 +172,7 @@ def test_enum_steps_with_left_right_and_stops_at_the_ends(window, values):
 def test_enum_ok_cycles_three_options_and_opens_the_picker_for_more(window, values, sheets, monkeypatch):
     win = window()
     item = go(win, 'general.skip_intro')
-    for expected in ('Button', 'Off', 'Auto'):
+    for expected in ('Off', 'Auto', 'Button'):
         win.onClick(200)
         assert item.label2 == expected
     asked = []

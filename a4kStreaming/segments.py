@@ -16,6 +16,10 @@ ERR_TTL = 600  # a source errored: the answer is incomplete, so it is asked agai
 COUNTDOWN = 10.0
 LENGTH_TOLERANCE = 20.0  # the measured episode length may differ from the playing duration by this much
 START_ANCHOR = 1.0  # a segment starting this close to 0 is skipped whatever the length
+BUTTON_LIMIT = 15.0  # position seconds the intro or recap button shows: a misplaced segment must not hold it on screen
+NEXT_LIMIT = 60.0  # the same for the Next episode button
+CREDITS_GUESS = 45.0  # no credits time: Next shows this long before the end
+CREDITS_MIN = 60.0  # no measured length: credits before this are not believed
 
 ANIME_URL = ('https://api.aniskip.com/v2/skip-times/%s/%s'
              '?types=op&types=recap&types=ed&types=mixed-op&types=mixed-ed&episodeLength=0')
@@ -57,8 +61,12 @@ def mal_for(imdb, season, mapping=None):
     # unknown); map episode ranges per part if the TV databases turn out thin for those seasons
     return ids[0] if len(set(ids)) == 1 else None
 
+def believable(credits, intro, length):
+    # the databases hold credits entered at an episode's start: not before the intro's end, nor in the first half
+    return credits >= (length / 2 if length else CREDITS_MIN) and not (intro and credits < intro['end'])
+
 def anime(data):
-    out = dict(EMPTY)
+    out, credits = dict(EMPTY), []
     results = data.get('results') if isinstance(data, dict) else None
     for result in results if isinstance(results, list) else []:
         interval = result.get('interval') or {}
@@ -70,11 +78,13 @@ def anime(data):
             out['intro'] = {'start': start, 'end': end, 'confident': True}
         elif kind == 'recap' and not out['recap']:
             out['recap'] = {'start': start, 'end': end, 'confident': True}
-        elif kind in ('ed', 'mixed-ed') and not out['credits']:
-            out['credits'] = {'start': start, 'confident': True}
+        elif kind in ('ed', 'mixed-ed'):
+            credits.append(start)
         else:
             continue
         out['length'] = out['length'] or num(result.get('episodeLength')) or None
+    start = next((s for s in credits if believable(s, out['intro'], out['length'])), None)
+    out['credits'] = None if start is None else {'start': start, 'confident': True}
     return out if out['intro'] or out['recap'] or out['credits'] else None
 
 def introdb_segment(segment):
@@ -196,12 +206,19 @@ class Skip(object):
             s = segments.get(kind)
             if s and num(s.get('start')) is not None and num(s.get('end')) is not None and s['end'] > s['start']:
                 self.segments.append({'kind': kind, 'start': s['start'], 'end': s['end'], 'confident': bool(s.get('confident')),
-                                      'mode': modes.get(kind, 'auto'), 'skipped': False})
+                                      'mode': modes.get(kind, 'button'), 'skipped': False})
         credits = segments.get('credits') or {}
         self.credits = num(credits.get('start'))
-        self.credits_mode = modes.get('credits', 'auto')
+        self.credits_mode = modes.get('credits', 'button')
         self.has_next = has_next
         self.length = num(segments.get('length'))
+        # here too, not only in anime(): the TV databases and the answers already cached on disk
+        intro = next((s for s in self.segments if s['kind'] == 'intro'), None)
+        if self.credits is not None and not believable(self.credits, intro, self.length):
+            self.credits = None
+        self.inside = None  # the intro or recap playback is in, the position its button counts from and the last one seen
+        self.inside_from = self.inside_pos = 0
+        self.next_from = None  # the position the credits were entered at
         self.countdown_start = None
         self.last_tick = None
         self.cancelled = False
@@ -210,13 +227,30 @@ class Skip(object):
     def length_matches(self, duration):
         return self.length is None or (duration > 0 and abs(self.length - duration) <= LENGTH_TOLERANCE)
 
+    def credits_from(self, duration):
+        # (start, measured): the credits time, else a guess near the end of a known duration, else None
+        if self.credits is not None and not (duration > 0 and self.credits < duration / 2):
+            return self.credits, True
+        return (duration - CREDITS_GUESS if duration > CREDITS_GUESS else None), False
+
+    def segment_button(self, t, s, pos):
+        if self.inside is not s or pos < self.inside_pos - 1:  # an entry, or a seek back inside it (1 s: not clock jitter)
+            self.inside, self.inside_from = s, pos
+        self.inside_pos = pos
+        if pos - self.inside_from < BUTTON_LIMIT:
+            t.button, t.button_seek = s['kind'], s['end']
+
     def tick(self, pos, duration, playing, now):
         # duration <= 0 is unknown; playing False holds the countdown, so a paused credits screen never moves on
         t = Tick()
         since_last = 0 if self.last_tick is None else now - self.last_tick
         self.last_tick = now
         # out of the credits on every path, a segment hit included: a later entry counts the full 10 s again
-        if self.credits is None or pos < self.credits:
+        start, measured = self.credits_from(duration)
+        at_credits = start is not None and pos >= start
+        if not at_credits:
+            self.next_from = None
+        if not at_credits or not measured:  # a guess never counts down
             self.countdown_start = None
         for s in self.segments:
             if s['mode'] == 'off' or pos < s['start'] or pos >= s['end'] - 1:
@@ -226,12 +260,17 @@ class Skip(object):
                 s['skipped'] = True
                 t.seek_to, t.toast = s['end'], s['kind']
             else:
-                t.button, t.button_seek = s['kind'], s['end']
+                self.segment_button(t, s, pos)
             return t
-        if not self.has_next or self.credits is None or self.credits_mode == 'off' or pos < self.credits:
+        self.inside = None
+        if not self.has_next or not at_credits or self.credits_mode == 'off':
+            return t
+        if self.next_from is None:
+            self.next_from = pos
+        if pos - self.next_from >= NEXT_LIMIT and not self.countdown_active():  # a running countdown keeps its button
             return t
         t.button = 'next'
-        if self.credits_mode == 'auto' and not self.cancelled and not self.fired:
+        if measured and self.credits_mode == 'auto' and not self.cancelled and not self.fired:
             if self.countdown_start is None:
                 self.countdown_start = now
             elif not playing:
